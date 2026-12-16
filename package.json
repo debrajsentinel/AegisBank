@@ -1,0 +1,32 @@
+{
+  "name": "aegisbank",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev": "concurrently --kill-others --names api,web --prefix-colors cyan,green \"APP_ENV=preview PORT=3001 cargo +1.97.1 run --manifest-path backend/Cargo.toml\" \"vite --host 0.0.0.0 --port 3000 --strictPort\"",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "check:rust": "cargo fmt --manifest-path backend/Cargo.toml -- --check && cargo check --manifest-path backend/Cargo.toml",
+    "check": "pnpm typecheck && pnpm check:rust",
+    "test:ui": "vitest run",
+    "test:rust": "cargo test --manifest-path backend/Cargo.toml",
+    "test": "pnpm test:ui && pnpm test:rust"
+  },
+  "dependencies": {
+    "lucide-react": "0.468.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.13.10",
+    "@types/react": "19.0.10",
+    "@types/react-dom": "19.0.4",
+    "@vitejs/plugin-react": "4.3.4",
+    "concurrently": "9.1.2",
+    "typescript": "5.8.2",
+    "vite": "6.2.2",
+    "vitest": "3.0.8"
+  }
+}

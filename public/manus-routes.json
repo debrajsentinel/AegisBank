@@ -1,0 +1,11 @@
+{
+  "routes": [
+    { "path": "/", "title": "Overview" },
+    { "path": "/accounts", "title": "Accounts" },
+    { "path": "/transfers", "title": "Make a transfer" },
+    { "path": "/activity", "title": "Activity" },
+    { "path": "/security", "title": "Security" },
+    { "path": "/admin", "title": "Administration" },
+    { "path": "/404", "title": "Page not found" }
+  ]
+}

@@ -123,7 +123,8 @@ try {
   const secondState = secondUrl.searchParams.get("state");
   const secondCookie = cookiePair(cookiesFrom(secondStart.headers), "aegis_oauth_nonce");
   const nonce = secondCookie.split("=", 2)[1];
-  const wrongNonceCookie = `aegis_oauth_nonce=${nonce.slice(0, -1)}x`;
+  const wrongFinalCharacter = nonce.endsWith("x") ? "y" : "x";
+  const wrongNonceCookie = `aegis_oauth_nonce=${nonce.slice(0, -1)}${wrongFinalCharacter}`;
 
   const wrongNonce = await fetch(
     `${baseUrl}/api/auth/callback?${new URLSearchParams({

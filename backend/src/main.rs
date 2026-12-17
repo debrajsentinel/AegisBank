@@ -1618,4 +1618,64 @@ mod auth_jwt_tests {
         )
         .is_err());
     }
+
+    #[test]
+    fn gateway_csrf_is_a_stable_hmac_bound_to_the_session_token() {
+        assert_eq!(
+            gateway_csrf("unit-test-secret", "gateway-jwt"),
+            "b3f86273be4398b043c86b2a4edf2f19cc2aa4543b9db476c89990f3f857e062"
+        );
+        assert_ne!(
+            gateway_csrf("unit-test-secret", "gateway-jwt"),
+            gateway_csrf("unit-test-secret", "different-jwt")
+        );
+        assert_eq!(
+            gateway_csrf(&"x".repeat(80), "long-key-token"),
+            "197b2bcfe70d696dd8c231f913c1d27ca1b2bb8fe5a004cb6a9ff6f2b2f263cd"
+        );
+    }
+
+    #[test]
+    fn mutation_origin_validation_requires_matching_scheme_host_and_port() {
+        let mut headers = HeaderMap::new();
+        headers.insert("origin", HeaderValue::from_static("https://bank.example"));
+        headers.insert("host", HeaderValue::from_static("bank.example"));
+        assert!(validate_same_origin(&headers).is_ok());
+
+        headers.insert("host", HeaderValue::from_static("attacker.example"));
+        assert!(validate_same_origin(&headers).is_err());
+
+        headers.insert("host", HeaderValue::from_static("bank.example"));
+        headers.insert("x-forwarded-proto", HeaderValue::from_static("http"));
+        assert!(validate_same_origin(&headers).is_err());
+    }
+
+    #[test]
+    fn origin_validation_rejects_paths_queries_and_non_web_schemes() {
+        for origin in [
+            "https://bank.example/account",
+            "https://bank.example/?next=https://attacker.example",
+            "javascript://bank.example",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("origin", HeaderValue::from_str(origin).unwrap());
+            headers.insert("host", HeaderValue::from_static("bank.example"));
+            assert!(origin_url(&headers).is_err(), "accepted invalid origin: {origin}");
+        }
+    }
+
+    #[test]
+    fn oauth_state_round_trips_the_callback_and_nonce_as_one_state_value() {
+        let state = OAuthState {
+            redirect_uri: "https://bank.example/api/auth/callback".into(),
+            nonce: "one-time-test-nonce".into(),
+        };
+        let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&state).unwrap());
+        let decoded_bytes = URL_SAFE_NO_PAD.decode(&encoded).unwrap();
+        let decoded: OAuthState = serde_json::from_slice(&decoded_bytes).unwrap();
+        assert_eq!(decoded.redirect_uri, state.redirect_uri);
+        assert_eq!(decoded.nonce, state.nonce);
+        assert_ne!(hash_hex(&encoded), hash_hex(&(encoded + "tampered")));
+    }
+
 }

@@ -54,3 +54,8 @@ CI also runs an OAuth callback end-to-end smoke test against a local mock identi
 ## Scope
 
 This repository contains a sandbox application, not a licensed bank or a production financial service. It does not provide real deposits, withdrawals, ACH/SWIFT, payment cards, KYC/AML decisions or real-money movement. Do not enter real banking credentials or treat a displayed balance as money. A live financial product would need licensed partners, legal and compliance review, operational controls and independent security testing.
+
+
+## Security review
+
+See [SECURITY_REVIEW.md](SECURITY_REVIEW.md) for the internal review scope, positive controls, and pre-production blockers. It is not an independent audit.

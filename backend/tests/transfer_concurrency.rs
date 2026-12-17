@@ -23,7 +23,10 @@ async fn seed_user(pool: &MySqlPool, label: &str) -> (String, String) {
 
 async fn seed_account(pool: &MySqlPool, owner_id: &str, prefix: &str) -> (String, String) {
     let id = Uuid::new_v4().to_string();
-    let number = format!("{prefix}{}", &Uuid::new_v4().simple().to_string()[..20]);
+    let number = format!(
+        "{prefix}{}",
+        Uuid::new_v4().simple().to_string()[..20].to_uppercase()
+    );
     sqlx::query(
         "INSERT INTO ledger_accounts (id,owner_user_id,account_number,account_type,status,currency,is_system) VALUES (?,?,?,'checking','active','USD',FALSE)",
     )

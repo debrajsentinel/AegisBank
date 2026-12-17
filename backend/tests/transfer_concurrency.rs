@@ -36,11 +36,7 @@ async fn seed_account(pool: &MySqlPool, owner_id: &str, prefix: &str) -> (String
     (id, number)
 }
 
-async fn seed_opening_balance(
-    pool: &MySqlPool,
-    owner_id: &str,
-    source_id: &str,
-) -> String {
+async fn seed_opening_balance(pool: &MySqlPool, owner_id: &str, source_id: &str) -> String {
     let system_id = Uuid::new_v4().to_string();
     let system_number = format!("SYS{}", &Uuid::new_v4().simple().to_string()[..20]);
     sqlx::query(
@@ -89,10 +85,8 @@ async fn create_session(
     let jti = Uuid::new_v4().to_string();
     let csrf = Uuid::new_v4().simple().to_string();
     let now = Utc::now();
-    sqlx::query(
-        "INSERT INTO user_sessions (jti,user_id,expires_at) VALUES (?,?,?)",
-    )
-    .bind(&jti)
+    sqlx::query("INSERT INTO user_sessions (jti,user_id,expires_at) VALUES (?,?,?)")
+        .bind(&jti)
     .bind(owner_id)
     .bind((now + Duration::hours(1)).naive_utc())
     .execute(pool)
@@ -181,18 +175,31 @@ async fn concurrent_transfers_cannot_overspend_and_idempotent_retries_do_not_dup
     let (source_id, _) = seed_account(&pool, &owner_id, "SRC").await;
     let (_, recipient_number) = seed_account(&pool, &recipient_owner_id, "RCP").await;
     let _system_id = seed_opening_balance(&pool, &owner_id, &source_id).await;
-    let (cookie, csrf) =
-        create_session(&pool, &owner_id, &open_id, &project_id, &jwt_secret).await;
+    let (cookie, csrf) = create_session(&pool, &owner_id, &open_id, &project_id, &jwt_secret).await;
 
     let client = Client::new();
     let key_a = Uuid::new_v4().to_string();
     let key_b = Uuid::new_v4().to_string();
     let (response_a, response_b) = tokio::join!(
         post_transfer(
-            &client, &base_url, &cookie, &csrf, &source_id, &recipient_number, &key_a, 7000
+            &client,
+            &base_url,
+            &cookie,
+            &csrf,
+            &source_id,
+            &recipient_number,
+            &key_a,
+            7000
         ),
         post_transfer(
-            &client, &base_url, &cookie, &csrf, &source_id, &recipient_number, &key_b, 7000
+            &client,
+            &base_url,
+            &cookie,
+            &csrf,
+            &source_id,
+            &recipient_number,
+            &key_b,
+            7000
         )
     );
 
@@ -260,10 +267,9 @@ async fn concurrent_transfers_cannot_overspend_and_idempotent_retries_do_not_dup
     assert_eq!(posted_count, 1, "only one journal may be posted");
 
     assert_eq!(account_balance(&pool, &source_id).await, 3000);
-    let recipient_id: String = sqlx::query_scalar(
-        "SELECT id FROM ledger_accounts WHERE account_number=?",
-    )
-    .bind(&recipient_number)
+    let recipient_id: String =
+        sqlx::query_scalar("SELECT id FROM ledger_accounts WHERE account_number=?")
+            .bind(&recipient_number)
     .fetch_one(&pool)
     .await
     .expect("find recipient account");

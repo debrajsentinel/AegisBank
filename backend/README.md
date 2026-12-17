@@ -36,7 +36,9 @@ cargo check --manifest-path Cargo.toml
 cargo test --manifest-path Cargo.toml
 ```
 
-The migration smoke test runs in CI against a dedicated local MySQL 8.4 service. To run it locally, create a disposable database named `aegisbank_ci` on loopback and set `AEGISBANK_TEST_DATABASE_URL`; the test refuses remote hosts and other database names.\n\nThe legacy-admin migration fixture and HTTP tests are intentionally ignored by plain `cargo test`. Run each HTTP test through an empty isolated database and a temporary API server from the project root:
+The migration smoke test runs in CI against a dedicated local MySQL 8.4 service. To run it locally, create a disposable database named `aegisbank_ci` on loopback and set `AEGISBANK_TEST_DATABASE_URL`; the test refuses remote hosts and other database names.
+
+The legacy-admin migration fixture and HTTP tests are intentionally ignored by plain `cargo test`. Run each HTTP test through an empty isolated database and a temporary API server from the project root:
 
 ```sh
 manus-webdev-test run --empty-db --env AEGISBANK_ADMIN_EMAIL=allowlisted@example.test \

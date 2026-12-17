@@ -2,7 +2,7 @@ use chrono::{Duration, Utc};
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 use reqwest::{header, Client, Response, StatusCode};
 use serde_json::{json, Value};
-use sqlx::{mysql::MySqlPoolOptions, MySqlPool};
+use sqlx::{mysql::MySqlPoolOptions, MySqlPool, Row};
 use uuid::Uuid;
 
 async fn seed_user(pool: &MySqlPool, label: &str) -> (String, String) {

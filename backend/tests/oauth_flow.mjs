@@ -145,7 +145,7 @@ try {
       "x-csrf-token": meBody.csrfToken,
     },
   });
-  assert.equal(logout.status, 200, "valid CSRF token should permit logout");
+  assert.equal(logout.status, 204, "valid CSRF token should permit logout");
 
   const afterLogout = await fetch(`${baseUrl}/api/auth/me`, {
     headers: { cookie: sessionCookie },

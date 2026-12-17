@@ -48,7 +48,7 @@ manus-webdev-test run --empty-db --env AEGISBANK_ADMIN_EMAIL=allowlisted@example
   cargo +1.97.1 test --locked --manifest-path backend/Cargo.toml --test statement_http -- --ignored
 ```
 
-The setup fixture and HTTP test both refuse to run outside `manus-webdev-test`. The flow verifies bootstrap-role revocation, statement pagination, cross-owner denial, stale-session role reconciliation, and malformed cursor handling. Never use the shared Preview database as a disposable test database. The OAuth callback still depends on the platform's actual redirect configuration; a complete live identity-provider round trip and independent security review are not claimed as verified.
+The setup fixture and HTTP test both refuse to run outside `manus-webdev-test`. The flow verifies bootstrap-role revocation, statement pagination, cross-owner denial, stale-session role reconciliation, and malformed cursor handling. Never use the shared Preview database as a disposable test database. CI additionally runs `node backend/tests/oauth_flow.mjs` against a disposable local backend and a mock OAuth identity service. It verifies the callback exchange contract, identity creation, session cookie, nonce binding, one-time state, CSRF logout, and revocation. This does not verify the external platform's live OAuth portal, registered redirect URI, or production secrets. An independent security review is not claimed as verified.
 
 
 The transfer race/idempotency test uses the same isolated harness pattern. Run it in a separate fresh harness session (do not reuse a database containing the previous test's fixtures):

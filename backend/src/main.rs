@@ -1658,7 +1658,7 @@ mod auth_jwt_tests {
             "javascript://bank.example",
         ] {
             let mut headers = HeaderMap::new();
-            headers.insert("origin", HeaderValue::from_str(origin).unwrap());
+            headers.insert("origin", HeaderValue::from_static(origin));
             headers.insert("host", HeaderValue::from_static("bank.example"));
             assert!(origin_url(&headers).is_err(), "accepted invalid origin: {origin}");
         }

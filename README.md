@@ -47,7 +47,9 @@ pnpm build
 cargo build --manifest-path backend/Cargo.toml --release --locked
 ```
 
-CI starts a disposable MySQL 8.4 service and runs a migration smoke test against the dedicated `aegisbank_ci` database. The test refuses non-loopback hosts and any other database name. Locally, set `AEGISBANK_TEST_DATABASE_URL` only when you have created that same dedicated local test database; otherwise the migration smoke test skips safely.\n\nThe isolated HTTP transfer-concurrency test is intentionally ignored by ordinary `pnpm test` because it requires the platform test harness and a temporary API server. Run it only through `manus-webdev-test` as documented in [backend/README.md](backend/README.md). OAuth callback setup still depends on the platform's actual redirect configuration. A full live OAuth round trip and an independent security assessment have not been verified here.
+CI starts a disposable MySQL 8.4 service and runs a migration smoke test against the dedicated `aegisbank_ci` database. The test refuses non-loopback hosts and any other database name. Locally, set `AEGISBANK_TEST_DATABASE_URL` only when you have created that same dedicated local test database; otherwise the migration smoke test skips safely.
+
+The isolated HTTP transfer-concurrency test is intentionally ignored by ordinary `pnpm test` because it requires the platform test harness and a temporary API server. Run it only through `manus-webdev-test` as documented in [backend/README.md](backend/README.md). OAuth callback setup still depends on the platform's actual redirect configuration. A full live OAuth round trip and an independent security assessment have not been verified here.
 
 ## Scope
 

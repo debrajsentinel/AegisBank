@@ -1660,7 +1660,10 @@ mod auth_jwt_tests {
             let mut headers = HeaderMap::new();
             headers.insert("origin", HeaderValue::from_static(origin));
             headers.insert("host", HeaderValue::from_static("bank.example"));
-            assert!(origin_url(&headers).is_err(), "accepted invalid origin: {origin}");
+            assert!(
+                origin_url(&headers).is_err(),
+                "accepted invalid origin: {origin}"
+            );
         }
     }
 
@@ -1677,5 +1680,4 @@ mod auth_jwt_tests {
         assert_eq!(decoded.nonce, state.nonce);
         assert_ne!(hash_hex(&encoded), hash_hex(&(encoded + "tampered")));
     }
-
 }

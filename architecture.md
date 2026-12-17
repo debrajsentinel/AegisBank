@@ -12,7 +12,7 @@ AegisBank is a complete, runnable portfolio banking application, not a static mo
 
 ## Application boundaries
 
-1. **Identity and access:** use the platform's Manus OAuth authorization-code flow; bind OAuth state to a single-use browser nonce; validate HS256 project sessions against `MANUS_JWT_SECRET`, `MANUS_PROJECT_ID`, `exp`, and `openId`; synchronize identity from the platform service. Keep application role (`customer` / `admin`) separate from platform team membership. Never trust a client-supplied role.
+1. **Identity and access:** use the platform's Manus OAuth authorization-code flow; bind OAuth state to a single-use browser nonce; validate HS256 project sessions against `MANUS_JWT_SECRET`, `MANUS_PROJECT_ID`, `exp`, and `openId`; synchronize identity from the platform service. Keep application role (`customer` / `admin`) separate from platform team membership. Only the provider-returned identity email in the protected development allowlist can receive admin; existing sessions are reconciled against that policy too, and missing configuration fails closed. Never trust a client-supplied role.
 2. **Ledger:** use signed-by-side, positive integer minor-unit amounts, never floating-point currency. Every posted journal transaction must balance (sum of debits equals sum of credits), contain at least two entries, and commit atomically. Customer balance is derived from ledger entries. Internal transfers lock accounts in deterministic ID order, re-check ownership/status/funds/limits inside the transaction, and enforce a unique idempotency key.
 3. **Operations:** append-only application audit events for authentication, account changes, transfer lifecycle, admin actions, and risk decisions. Do not log tokens, secrets, full payment identifiers, or unnecessary PII. Readiness reports dependency status without exposing DSNs or credentials.
 4. **Data:** database migrations are repeatable/versioned and additive by default. Tests that write data, apply migrations, or run full-stack flows use `manus-webdev-test`; the shared managed database is never used as a disposable test database.
@@ -22,6 +22,7 @@ AegisBank is a complete, runnable portfolio banking application, not a static mo
 
 - Overview with customer-owned accounts, balances derived from the ledger, recent activity, and security status.
 - Accounts with account number, currency, status, and a filtered transaction statement.
+- Account-owner CSV statement export, assembled from paginated ledger entries and protected against spreadsheet formula cells.
 - Internal transfer form with recipient/account validation, limits, idempotency, confirmation, risk checks, and a final receipt.
 - Activity feed with search/filtering and auditable transaction details.
 - Security center for recent sign-ins, active sessions, and security events.

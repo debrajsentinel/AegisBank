@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { Activity, ArrowLeft, ArrowRight, ArrowUpRight, BadgeCheck, Banknote, Check, ChevronDown, Clock3, FileSearch, Fingerprint, LayoutDashboard, LockKeyhole, LogOut, Menu, Plus, Search, ShieldAlert, ShieldCheck, UserRound, WalletCards, X } from 'lucide-react';
+import { Activity, ArrowLeft, ArrowRight, ArrowUpRight, BadgeCheck, Banknote, Check, ChevronDown, Clock3, Download, FileSearch, Fingerprint, LayoutDashboard, LockKeyhole, LogOut, Menu, Plus, Search, ShieldAlert, ShieldCheck, UserRound, WalletCards, X } from 'lucide-react';
 import { BrandMark, EmptyState, ErrorState, LoadingState, PageHeading, PortfolioNotice, StatusTag, TransactionRow } from './components';
 import { api, ApiError } from './lib/api';
 import type { Account, AuthResponse, Dashboard, SecurityData, Transaction, User } from './lib/api';
 import { formatDateTime, formatMinor, validateTransfer } from './lib/money';
+import { statementToCsv } from './lib/statement';
+import type { StatementEntry } from './lib/statement';
 
 const routeLabels: Record<string, string> = {
   '/': 'Overview', '/accounts': 'Accounts', '/transfers': 'Make a transfer', '/activity': 'Activity', '/security': 'Security', '/admin': 'Administration', '/404': 'Page not found',
@@ -137,7 +139,7 @@ function LoginScreen({ error, onRetry }: { error: string; onRetry?: () => void }
       window.location.assign(authorizationUrl);
     } catch (reason) { setLocalError(reason instanceof Error ? reason.message : 'Sign-in could not be started. Please try again.'); setBusy(false); }
   };
-  return <main className="login-page"><PortfolioNotice /><section className="login-panel" aria-labelledby="login-heading"><div className="login-brand"><BrandMark /><span>Aegis<span>Bank</span></span></div><div className="login-grid"><div className="login-copy"><div className="eyebrow">A CLEARER VIEW OF YOUR PORTFOLIO</div><h1 id="login-heading">A steadier way<br />to see your funds.</h1><p>A considered portfolio workspace, with every balance and transfer accounted for.</p><div className="login-proof"><span><BadgeCheck size={17} /> Session protected</span><span><Fingerprint size={17} /> Secure platform sign-in</span></div></div><div className="login-card"><div className="login-card__icon"><ShieldCheck size={22} /></div><h2>Sign in securely</h2><p>Continue with your authenticated AegisBank portfolio account.</p>{(error || localError) && <div className="inline-alert" role="alert"><CircleAlertIcon />{localError || error}</div>}<button className="button button--primary button--wide" onClick={begin} disabled={busy}>{busy ? <><span className="button-spinner" /> Connecting securely…</> : <>Continue to sign in <ArrowRight size={17} /></>}</button>{onRetry && <button className="text-button login-retry" onClick={onRetry}>Check session again</button>}<div className="login-card__foot"><LockKeyhole size={13} /> Your session is verified by the platform.</div></div></div><div className="login-footnote"><span>PRECISE BY DESIGN</span><span>Portfolio funds only · no external bank connection</span></div></section></main>;
+  return <main className="login-page"><PortfolioNotice /><section className="login-panel" aria-labelledby="login-heading"><div className="login-brand"><BrandMark /><span>Aegis<span>Bank</span></span></div><div className="login-grid"><div className="login-copy"><div className="eyebrow">PORTFOLIO LEDGER · SANDBOX</div><h1 id="login-heading">Your balances,<br />accounted for.</h1><p>Check account activity and prepare internal transfers. Every balance here is synthetic.</p><div className="login-proof"><span><BadgeCheck size={17} /> Session protected</span><span><Fingerprint size={17} /> Secure platform sign-in</span></div></div><div className="login-card"><div className="login-card__icon"><ShieldCheck size={22} /></div><h2>Sign in securely</h2><p>Continue with your authenticated AegisBank portfolio account.</p>{(error || localError) && <div className="inline-alert" role="alert"><CircleAlertIcon />{localError || error}</div>}<button className="button button--primary button--wide" onClick={begin} disabled={busy}>{busy ? <><span className="button-spinner" /> Connecting securely…</> : <>Continue to sign in <ArrowRight size={17} /></>}</button>{onRetry && <button className="text-button login-retry" onClick={onRetry}>Check session again</button>}<div className="login-card__foot"><LockKeyhole size={13} /> Your session is verified by the platform.</div></div></div><div className="login-footnote"><span>PRECISE BY DESIGN</span><span>Portfolio funds only · no external bank connection</span></div></section></main>;
 }
 
 function OverviewPage({ user, navigate }: { user: User; navigate: (path: string) => void }) {
@@ -161,11 +163,56 @@ function AccountRow({ account }: { account: Account }) {
   return <div className="account-row"><span className="account-symbol"><Banknote size={18} /></span><div className="account-row__copy"><strong>{account.type.replaceAll('_', ' ')}</strong><span>•••• {account.accountNumber.slice(-4)} · {account.currency}</span></div><StatusTag value={account.status} /><strong className="account-amount">{formatMinor(account.balanceMinor, account.currency)}</strong></div>;
 }
 
+function AccountStatementDownload({ account }: { account: Account }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const download = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const entries: StatementEntry[] = [];
+      let cursor: string | null = null;
+      let accountNumber = account.accountNumber;
+      let pages = 0;
+      do {
+        const query = new URLSearchParams({ limit: '100' });
+        if (cursor) query.set('cursor', cursor);
+        const result = await api.get<{ account: { accountNumber: string }; transactions: StatementEntry[]; nextCursor: string | null }>(
+          `/api/accounts/${encodeURIComponent(account.id)}/statement?${query.toString()}`,
+        );
+        if (!Array.isArray(result.transactions)) throw new Error('The statement response was incomplete.');
+        accountNumber = result.account?.accountNumber || accountNumber;
+        entries.push(...result.transactions);
+        cursor = result.nextCursor || null;
+        pages += 1;
+        if (entries.length > 10_000 || pages > 100) throw new Error('This statement is too large to export in one file.');
+      } while (cursor);
+
+      const blob = new Blob([statementToCsv(entries)], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `aegisbank-account-${accountNumber.slice(-4)}-statement-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'The statement could not be downloaded.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <div className="statement-download-wrap"><button className="button button--secondary statement-download" onClick={download} disabled={busy}>
+    {busy ? <span className="button-spinner button-spinner--dark" /> : <Download size={14} />}{busy ? 'Preparing…' : 'Download statement'}
+  </button>{error && <span className="statement-download-error" role="alert">{error}</span>}</div>;
+}
+
 function AccountsPage({ navigate }: { navigate: (path: string) => void }) {
   const resource = useResource<unknown>('accounts', () => api.get<unknown>('/api/accounts'));
   const accounts = useMemo(() => listFrom<Account>(resource.data, ['accounts']), [resource.data]);
   return <><PageHeading eyebrow="PORTFOLIO · ACCOUNTS" title="Accounts" description="Review account balances and status from your portfolio ledger." action={<button className="button button--primary" onClick={() => navigate('/transfers')}><ArrowUpRight size={16} /> Make a transfer</button>} />
-    {resource.loading ? <LoadingState label="Loading accounts" /> : resource.error ? <ErrorState message={resource.error.message} onRetry={resource.retry} /> : accounts.length ? <><div className="account-summary-strip"><span>ACCOUNTS ON FILE</span><strong>{accounts.length}</strong><span className="strip-separator" /><span>ALL AMOUNTS</span><strong>SYNTHETIC USD</strong></div><div className="account-table">{accounts.map((account) => <article className="account-detail" key={account.id}><div className="account-detail__top"><div className="account-detail__identity"><span className="account-symbol account-symbol--large"><Banknote size={20} /></span><div><div className="eyebrow">{account.type.replaceAll('_', ' ')}</div><h2>Account ending {account.accountNumber.slice(-4)}</h2></div></div><StatusTag value={account.status} /></div><div className="account-detail__body"><div><span>ACCOUNT NUMBER</span><strong className="mono">•••• {account.accountNumber.slice(-4)}</strong></div><div><span>AVAILABLE BALANCE</span><strong className="account-detail__balance">{formatMinor(account.balanceMinor, account.currency)}</strong></div><div><span>CURRENCY</span><strong>{account.currency}</strong></div></div></article>)}</div><p className="disclosure-line"><ShieldCheck size={15} /> Synthetic portfolio funds · no external bank connection</p></> : <EmptyState title="No accounts available" description="There are no portfolio accounts to show for this session." />}
+    {resource.loading ? <LoadingState label="Loading accounts" /> : resource.error ? <ErrorState message={resource.error.message} onRetry={resource.retry} /> : accounts.length ? <><div className="account-summary-strip"><span>ACCOUNTS ON FILE</span><strong>{accounts.length}</strong><span className="strip-separator" /><span>ALL AMOUNTS</span><strong>SYNTHETIC USD</strong></div><div className="account-table">{accounts.map((account) => <article className="account-detail" key={account.id}><div className="account-detail__top"><div className="account-detail__identity"><span className="account-symbol account-symbol--large"><Banknote size={20} /></span><div><div className="eyebrow">{account.type.replaceAll('_', ' ')}</div><h2>Account ending {account.accountNumber.slice(-4)}</h2></div></div><div className="account-detail__actions"><StatusTag value={account.status} /><AccountStatementDownload account={account} /></div></div><div className="account-detail__body"><div><span>ACCOUNT NUMBER</span><strong className="mono">•••• {account.accountNumber.slice(-4)}</strong></div><div><span>AVAILABLE BALANCE</span><strong className="account-detail__balance">{formatMinor(account.balanceMinor, account.currency)}</strong></div><div><span>CURRENCY</span><strong>{account.currency}</strong></div></div></article>)}</div><p className="disclosure-line"><ShieldCheck size={15} /> Synthetic portfolio funds · no external bank connection</p></> : <EmptyState title="No accounts available" description="There are no portfolio accounts to show for this session." />}
   </>;
 }
 

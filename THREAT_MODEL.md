@@ -26,8 +26,9 @@ AegisBank is a web application on the managed Webdev platform. Browser sessions 
 | Tampering | Client changes amount, owner ID, role, or recipient | Server-owned identity/role; strict request validation; account ownership lookup; audit state changes |
 | Repudiation | User denies a transfer | Durable transaction reference, balanced journal entries, append-only audit event, timestamped receipt |
 | Information disclosure | IDOR reveals another customer's activity; secrets in logs | Per-resource authorization, minimal profile data, redacted errors/logs, negative access-control tests |
+| Statement export injection | A memo contains spreadsheet formula syntax or delimiter characters | Export only owner-scoped statement pages, quote CSV cells, neutralize formula prefixes, and test hostile memo strings |
 | Denial of service | OAuth callback floods, expensive account/activity scans | Bounded request/page sizes, indexed queries, request/transaction limits, safe timeouts; load testing remains required |
-| Elevation of privilege | Customer calls admin route or races first-admin bootstrap | Server-side role gate, single-use bootstrap locked in MySQL, private project visibility, tests for non-admin denial |
+| Elevation of privilege | Customer calls an admin route or spoofs a different user's email; a previously authorized admin remains active after an allowlist change | Server-side role gate; role reconciled from the platform-returned identity against a protected allowlist during identity sync and session authorization; no first-user bootstrap; tests for missing, mismatched and matching identities |
 | Transfer replay / race | Retry posts twice or simultaneous transfers overspend | Unique idempotency key, ordered row locks, in-transaction balance/limit checks, isolated concurrency tests |
 | Cross-site request forgery | A malicious site submits cookie-authenticated transfer | Secure HttpOnly session, SameSite=None for embedded Preview, CSRF token plus Origin validation on mutations |
 | XSS / unsafe rendering | Memo field injects markup into activity list | React text escaping, length/character limits, security headers, tests for untrusted memo rendering |
@@ -36,7 +37,7 @@ AegisBank is a web application on the managed Webdev platform. Browser sessions 
 ## Trust assumptions and residual risks
 
 - Manus OAuth, Webdev ingress, managed database isolation, and platform secrets are trusted dependencies; their operational security is outside this repository.
-- The first authenticated user receives one-time administrator bootstrap only while the portfolio site remains owner-private. Disable or replace this bootstrap before any public exposure.
+- The administrator email allowlist is a protected development setting. A missing setting grants no administrator role, and an allowed account must sign in through Manus OAuth before the role is assigned.
 - Development and publication share one managed database. Do not use it as a disposable test database or load real personal/financial data.
 - In-memory controls are not global controls across multiple instances; any such control must be reviewed before scale-out.
 - This project is not a licensed financial product. It has no KYC/AML or external payment controls and has not received independent penetration testing, compliance assessment, or operational review.

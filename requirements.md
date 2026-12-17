@@ -14,10 +14,10 @@ Build a complete, functional digital-banking software application suitable for a
 
 ## Functional scope
 
-1. Sign in/out using real OAuth, persist the authenticated user, and enforce customer/admin permissions on the backend.
+1. Sign in/out using Manus OAuth, persist the provider-returned identity, and enforce permissions on the backend. Administrator access is limited to the identity email in the server-side development allowlist; missing configuration grants no admin role.
 2. Create and manage a customer's synthetic checking/savings accounts; show account status and a ledger-derived available balance.
 3. Execute internal account-to-account transfers with validation, ownership checks, positive amounts, supported currency checks, sufficient funds, limits, idempotency, and a durable receipt.
-4. Show paginated/filterable account activity and transfer detail from persisted records.
+4. Show paginated/filterable account activity and let an account owner export a paginated CSV statement from persisted ledger records.
 5. Write an auditable event for material security and banking actions; keep the log append-only through application operations.
 6. Provide a security center and admin operations for account/transaction review, account freeze/unfreeze, and audit search, with strict server-side role checks.
 7. Include explicit portfolio/synthetic-money disclosures; never imply that this is a licensed bank or that balances can be withdrawn as real currency.
@@ -30,7 +30,8 @@ Build a complete, functional digital-banking software application suitable for a
 - Account balances are computed from the ledger rather than trusted from a client or an unverified mutable balance field.
 - Transfers lock affected accounts consistently and re-check state/funds/limits inside the database transaction to prevent races and overdrafts.
 - Duplicate submission with the same idempotency key cannot post twice.
-- Customers may access only their own accounts and records; admins use explicit application roles and receive no special authority merely from frontend state or a team-role label.
+- Customers may access only their own accounts and records; admins use an explicit role reconciled against the provider-returned identity email. Frontend state, client claims and platform team roles never grant administrator access.
+- First-login administrator bootstrap is disabled. The development identity allowlist is stored outside source control, and no administrator is created when it is missing.
 - Audit entries omit credentials, OAuth tokens, and unnecessary personal information.
 - Database mutations, schema migration tests, and full-stack E2E tests run against an isolated test database, never as disposable writes to the shared managed database.
 

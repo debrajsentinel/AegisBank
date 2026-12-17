@@ -42,6 +42,18 @@ struct AppState {
     jwt_secret: String,
     oauth_portal_url: String,
     oauth_api_url: String,
+    admin_email: Option<String>,
+}
+
+fn app_role_for_identity(identity_email: &str, admin_email: Option<&str>) -> &'static str {
+    let Some(allowlisted) = admin_email.map(str::trim).filter(|value| !value.is_empty()) else {
+        return "customer";
+    };
+    if identity_email.trim().eq_ignore_ascii_case(allowlisted) {
+        "admin"
+    } else {
+        "customer"
+    }
 }
 
 #[derive(Debug)]
@@ -152,6 +164,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|_| "MANUS_OAUTH_PORTAL_URL is required")?;
     let oauth_api_url =
         std::env::var("MANUS_OAUTH_API_URL").map_err(|_| "MANUS_OAUTH_API_URL is required")?;
+    let admin_email = std::env::var("AEGISBANK_ADMIN_EMAIL")
+        .ok()
+        .map(|email| email.trim().to_ascii_lowercase())
+        .filter(|email| !email.is_empty());
     let pool = MySqlPoolOptions::new()
         .max_connections(10)
         .connect(&db_url)
@@ -170,6 +186,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         jwt_secret,
         oauth_portal_url,
         oauth_api_url,
+        admin_email,
     };
     let api = Router::new()
         .route("/_app/health", get(health))
@@ -179,6 +196,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/auth/logout", post(auth_logout))
         .route("/api/dashboard", get(dashboard))
         .route("/api/accounts", get(accounts))
+        .route("/api/accounts/:id/statement", get(account_statement))
         .route("/api/activity", get(activity))
         .route("/api/transfers", post(transfer))
         .route("/api/security", get(security_center))
@@ -347,15 +365,56 @@ async fn require_user(state: &AppState, headers: &HeaderMap) -> ApiResult<(User,
 async fn load_session_user(state: &AppState, claims: &SessionClaims) -> ApiResult<Option<User>> {
     let row = sqlx::query("SELECT u.id,u.display_name,u.email,u.role FROM users u JOIN user_sessions s ON s.user_id=u.id WHERE u.open_id=? AND s.jti=? AND s.revoked_at IS NULL AND s.expires_at > UTC_TIMESTAMP(6) AND NOT EXISTS (SELECT 1 FROM revoked_sessions r WHERE r.jti=s.jti)")
         .bind(&claims.open_id).bind(&claims.jti).fetch_optional(&state.pool).await.map_err(|_| db_error())?;
-    row.map(|row| {
-        Ok(User {
-            id: row.try_get("id").map_err(|_| db_error())?,
-            name: row.try_get("display_name").map_err(|_| db_error())?,
-            email: row.try_get("email").map_err(|_| db_error())?,
-            role: row.try_get("role").map_err(|_| db_error())?,
-        })
-    })
-    .transpose()
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let mut user = User {
+        id: row.try_get("id").map_err(|_| db_error())?,
+        name: row.try_get("display_name").map_err(|_| db_error())?,
+        email: row.try_get("email").map_err(|_| db_error())?,
+        role: row.try_get("role").map_err(|_| db_error())?,
+    };
+    if user.role == app_role_for_identity(&user.email, state.admin_email.as_deref()) {
+        return Ok(Some(user));
+    }
+
+    let mut tx = state.pool.begin().await.map_err(|_| db_error())?;
+    let current = sqlx::query("SELECT display_name,email,role FROM users WHERE id=? FOR UPDATE")
+        .bind(&user.id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| db_error())?;
+    if let Some(row) = current {
+        let name: String = row.try_get("display_name").map_err(|_| db_error())?;
+        let email: String = row.try_get("email").map_err(|_| db_error())?;
+        let previous_role: String = row.try_get("role").map_err(|_| db_error())?;
+        let assigned_role = app_role_for_identity(&email, state.admin_email.as_deref());
+        if previous_role != assigned_role {
+            sqlx::query("UPDATE users SET role=? WHERE id=?")
+                .bind(assigned_role)
+                .bind(&user.id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| db_error())?;
+            append_audit(
+                &mut tx,
+                Some(&user.id),
+                "auth.role_reconciled",
+                "user",
+                Some(&user.id),
+                json!({"from":previous_role,"to":assigned_role,"reason":"session_allowlist_reconciliation"}),
+            )
+            .await?;
+        }
+        user.name = name;
+        user.email = email;
+        user.role = assigned_role.to_string();
+        tx.commit().await.map_err(|_| db_error())?;
+        Ok(Some(user))
+    } else {
+        tx.rollback().await.map_err(|_| db_error())?;
+        Ok(None)
+    }
 }
 
 fn gateway_session_id(token: &str) -> String {
@@ -424,45 +483,51 @@ async fn sync_gateway_identity(
     let expires_at =
         DateTime::<Utc>::from_timestamp(expires_seconds, 0).ok_or_else(ApiError::unauthorized)?;
     let mut tx = state.pool.begin().await.map_err(|_| db_error())?;
-    sqlx::query("SELECT setting_value FROM app_settings WHERE setting_key='admin_bootstrap_available' FOR UPDATE")
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|_| db_error())?;
+    let assigned_role = app_role_for_identity(&identity.email, state.admin_email.as_deref());
     let existing = sqlx::query("SELECT id,role FROM users WHERE open_id=? FOR UPDATE")
         .bind(&identity.open_id)
         .fetch_optional(&mut *tx)
         .await
         .map_err(|_| db_error())?;
-    let (user_id, role, first_login) = if let Some(row) = existing {
+    let (user_id, previous_role, first_login) = if let Some(row) = existing {
         (
             row.try_get::<String, _>("id").map_err(|_| db_error())?,
-            row.try_get::<String, _>("role").map_err(|_| db_error())?,
+            Some(row.try_get::<String, _>("role").map_err(|_| db_error())?),
             false,
         )
     } else {
-        let bootstrap = sqlx::query("UPDATE app_settings SET setting_value='false' WHERE setting_key='admin_bootstrap_available' AND setting_value='true'")
-            .execute(&mut *tx).await.map_err(|_| db_error())?.rows_affected() == 1;
         let user_id = Uuid::new_v4().to_string();
-        let role = if bootstrap { "admin" } else { "customer" };
         sqlx::query("INSERT INTO users (id,open_id,display_name,email,role) VALUES (?,?,?,?,?)")
             .bind(&user_id)
             .bind(&identity.open_id)
             .bind(identity.name.trim())
             .bind(identity.email.trim())
-            .bind(role)
+            .bind(assigned_role)
             .execute(&mut *tx)
             .await
             .map_err(|_| db_error())?;
         create_opening_accounts(&mut tx, &user_id).await?;
-        (user_id, role.to_string(), true)
+        (user_id, None, true)
     };
-    sqlx::query("UPDATE users SET display_name=?,email=? WHERE id=?")
+    sqlx::query("UPDATE users SET display_name=?,email=?,role=? WHERE id=?")
         .bind(identity.name.trim())
         .bind(identity.email.trim())
+        .bind(assigned_role)
         .bind(&user_id)
         .execute(&mut *tx)
         .await
         .map_err(|_| db_error())?;
+    if previous_role.as_deref() != Some(assigned_role) {
+        append_audit(
+            &mut tx,
+            Some(&user_id),
+            "auth.role_reconciled",
+            "user",
+            Some(&user_id),
+            json!({"from":previous_role,"to":assigned_role}),
+        )
+        .await?;
+    }
     append_audit(
         &mut tx,
         Some(&user_id),
@@ -482,13 +547,15 @@ async fn sync_gateway_identity(
     tx.commit().await.map_err(|_| db_error())?;
     info!(
         result = "success",
-        first_login, role, "gateway identity synced"
+        first_login,
+        role = assigned_role,
+        "gateway identity synced"
     );
     Ok(User {
         id: user_id,
         name: identity.name.trim().to_string(),
         email: identity.email.trim().to_string(),
-        role,
+        role: assigned_role.to_string(),
     })
 }
 
@@ -689,21 +756,20 @@ async fn auth_callback(
         ));
     }
     let mut tx = state.pool.begin().await.map_err(|_| db_error())?;
+    let assigned_role = app_role_for_identity(&identity.email, state.admin_email.as_deref());
     let existing = sqlx::query("SELECT id,role FROM users WHERE open_id=? FOR UPDATE")
         .bind(&identity.open_id)
         .fetch_optional(&mut *tx)
         .await
         .map_err(|_| db_error())?;
-    let (user_id, role, first_login) = if let Some(row) = existing {
+    let (user_id, previous_role, first_login) = if let Some(row) = existing {
         (
             row.try_get::<String, _>("id").map_err(|_| db_error())?,
-            row.try_get::<String, _>("role").map_err(|_| db_error())?,
+            Some(row.try_get::<String, _>("role").map_err(|_| db_error())?),
             false,
         )
     } else {
-        let bootstrap = sqlx::query("UPDATE app_settings SET setting_value='false' WHERE setting_key='admin_bootstrap_available' AND setting_value='true'").execute(&mut *tx).await.map_err(|_| db_error())?.rows_affected()==1;
         let uid = Uuid::new_v4().to_string();
-        let assigned_role = if bootstrap { "admin" } else { "customer" };
         sqlx::query("INSERT INTO users (id,open_id,display_name,email,role) VALUES (?,?,?,?,?)")
             .bind(&uid)
             .bind(&identity.open_id)
@@ -714,15 +780,27 @@ async fn auth_callback(
             .await
             .map_err(|_| db_error())?;
         create_opening_accounts(&mut tx, &uid).await?;
-        (uid, assigned_role.to_string(), true)
+        (uid, None, true)
     };
-    sqlx::query("UPDATE users SET display_name=?,email=? WHERE id=?")
+    sqlx::query("UPDATE users SET display_name=?,email=?,role=? WHERE id=?")
         .bind(identity.name.trim())
         .bind(identity.email.trim())
+        .bind(assigned_role)
         .bind(&user_id)
         .execute(&mut *tx)
         .await
         .map_err(|_| db_error())?;
+    if previous_role.as_deref() != Some(assigned_role) {
+        append_audit(
+            &mut tx,
+            Some(&user_id),
+            "auth.role_reconciled",
+            "user",
+            Some(&user_id),
+            json!({"from":previous_role,"to":assigned_role}),
+        )
+        .await?;
+    }
     append_audit(
         &mut tx,
         Some(&user_id),
@@ -760,7 +838,9 @@ async fn auth_callback(
     tx.commit().await.map_err(|_| db_error())?;
     info!(
         result = "success",
-        first_login, role, "OAuth sign-in completed"
+        first_login,
+        role = assigned_role,
+        "OAuth sign-in completed"
     );
     let redirect_target = Url::parse(&parsed.redirect_uri).map_err(|_| ApiError::internal())?;
     let mut response = Redirect::to(&format!(
@@ -1020,6 +1100,87 @@ async fn accounts(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
     Ok(Json(
         json!({"accounts":user_accounts(&state.pool,&user.id).await?}),
     ))
+}
+
+#[derive(Deserialize)]
+struct StatementQuery {
+    limit: Option<i64>,
+    cursor: Option<String>,
+}
+
+async fn account_statement(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(account_id): Path<String>,
+    Query(query): Query<StatementQuery>,
+) -> ApiResult<Json<Value>> {
+    let (user, _) = require_user(&state, &headers).await?;
+    let account = sqlx::query("SELECT account_number,account_type,status,currency FROM ledger_accounts WHERE id=? AND owner_user_id=? AND is_system=FALSE")
+        .bind(&account_id)
+        .bind(&user.id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|_| db_error())?
+        .ok_or_else(|| ApiError::not_found("Account was not found."))?;
+    let limit = query.limit.unwrap_or(100).clamp(1, 100);
+    let mut cursor_dt: Option<NaiveDateTime> = None;
+    let mut cursor_id: Option<String> = None;
+    if let Some(token) = query.cursor {
+        let raw = URL_SAFE_NO_PAD
+            .decode(token)
+            .map_err(|_| ApiError::bad_request("The statement cursor is invalid."))?;
+        let value: Value = serde_json::from_slice(&raw)
+            .map_err(|_| ApiError::bad_request("The statement cursor is invalid."))?;
+        cursor_dt = value
+            .get("createdAt")
+            .and_then(Value::as_str)
+            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+            .map(|date| date.naive_utc());
+        cursor_id = value.get("id").and_then(Value::as_str).map(str::to_owned);
+        if cursor_dt.is_none() || cursor_id.is_none() {
+            return Err(ApiError::bad_request("The statement cursor is invalid."));
+        }
+    }
+    let rows = if let (Some(date), Some(id)) = (cursor_dt, cursor_id.as_ref()) {
+        sqlx::query("SELECT j.id,j.reference,j.kind,j.status,e.amount_minor,j.currency,j.memo,j.created_at,CASE WHEN e.side='debit' THEN 'outgoing' ELSE 'incoming' END AS direction FROM journal_transactions j JOIN ledger_entries e ON e.journal_transaction_id=j.id JOIN ledger_accounts a ON a.id=e.account_id WHERE a.id=? AND a.owner_user_id=? AND a.is_system=FALSE AND j.status='posted' AND (j.created_at<? OR (j.created_at=? AND j.id<?)) ORDER BY j.created_at DESC,j.id DESC LIMIT ?")
+            .bind(&account_id).bind(&user.id).bind(date).bind(date).bind(id).bind(limit+1).fetch_all(&state.pool).await.map_err(|_|db_error())?
+    } else {
+        sqlx::query("SELECT j.id,j.reference,j.kind,j.status,e.amount_minor,j.currency,j.memo,j.created_at,CASE WHEN e.side='debit' THEN 'outgoing' ELSE 'incoming' END AS direction FROM journal_transactions j JOIN ledger_entries e ON e.journal_transaction_id=j.id JOIN ledger_accounts a ON a.id=e.account_id WHERE a.id=? AND a.owner_user_id=? AND a.is_system=FALSE AND j.status='posted' ORDER BY j.created_at DESC,j.id DESC LIMIT ?")
+            .bind(&account_id).bind(&user.id).bind(limit+1).fetch_all(&state.pool).await.map_err(|_|db_error())?
+    };
+    let more = rows.len() as i64 > limit;
+    let mut entries = Vec::new();
+    let mut next_cursor = None;
+    for row in rows.into_iter().take(limit as usize) {
+        let created_at: NaiveDateTime = row.try_get("created_at").map_err(|_| db_error())?;
+        let id: String = row.try_get("id").map_err(|_| db_error())?;
+        entries.push(json!({
+            "reference":row.try_get::<String,_>("reference").map_err(|_|db_error())?,
+            "kind":row.try_get::<String,_>("kind").map_err(|_|db_error())?,
+            "status":row.try_get::<String,_>("status").map_err(|_|db_error())?,
+            "amountMinor":row.try_get::<i64,_>("amount_minor").map_err(|_|db_error())?,
+            "currency":row.try_get::<String,_>("currency").map_err(|_|db_error())?,
+            "memo":row.try_get::<String,_>("memo").map_err(|_|db_error())?,
+            "createdAt":created_at.and_utc().to_rfc3339(),
+            "direction":row.try_get::<String,_>("direction").map_err(|_|db_error())?
+        }));
+        next_cursor = Some(
+            URL_SAFE_NO_PAD.encode(
+                serde_json::to_vec(&json!({"createdAt":created_at.and_utc().to_rfc3339(),"id":id}))
+                    .map_err(|_| ApiError::internal())?,
+            ),
+        );
+    }
+    Ok(Json(json!({
+        "account": {
+            "accountNumber":account.try_get::<String,_>("account_number").map_err(|_|db_error())?,
+            "type":account.try_get::<String,_>("account_type").map_err(|_|db_error())?,
+            "status":account.try_get::<String,_>("status").map_err(|_|db_error())?,
+            "currency":account.try_get::<String,_>("currency").map_err(|_|db_error())?
+        },
+        "transactions":entries,
+        "nextCursor":if more {next_cursor} else {None::<String>}
+    })))
 }
 
 #[derive(Deserialize)]
@@ -1381,6 +1542,26 @@ async fn admin_audit(
 #[cfg(test)]
 mod auth_jwt_tests {
     use super::*;
+
+    #[test]
+    fn administrator_role_requires_allowlisted_platform_identity() {
+        assert_eq!(
+            app_role_for_identity("admin@example.test", None),
+            "customer"
+        );
+        assert_eq!(
+            app_role_for_identity("admin@example.test", Some("  ")),
+            "customer"
+        );
+        assert_eq!(
+            app_role_for_identity("Admin@Example.Test", Some("admin@example.test")),
+            "admin"
+        );
+        assert_eq!(
+            app_role_for_identity("other@example.test", Some("admin@example.test")),
+            "customer"
+        );
+    }
 
     #[test]
     fn hs256_session_validation_checks_signature_expiry_and_project() {

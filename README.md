@@ -1,46 +1,54 @@
 # AegisBank
 
-**A security-first digital banking platform engineered in Rust and TypeScript.** AegisBank is a full-stack portfolio application built around a transactional double-entry ledger, real OAuth, strict account ownership, and auditable money movement. It is designed to demonstrate serious banking-software engineering; it is not a licensed bank and never handles real customer funds.
+AegisBank is a banking-workflow portfolio application. The Rust service owns identity mapping, account access and ledger writes. The React interface shows accounts, transfers, statements and security activity. All balances are synthetic USD; the app has no connection to a bank or payment network.
 
-## What it does
+## What works in the sandbox
 
-AegisBank provides an authenticated customer banking console, synthetic USD accounts, ledger-derived balances, internal account-to-account transfers, transaction history, security events, and role-protected account operations. Transfers are validated and posted atomically, use integer minor units, include idempotency protection, and create balanced journal entries. Newly provisioned portfolio accounts receive clearly labelled synthetic opening funds; no external bank or payment network is connected.
+- Sign-in through Manus OAuth, with server-side sessions and role checks.
+- Checking and savings accounts with balances calculated from posted ledger entries.
+- Internal transfers between different portfolio users, with a review step, ownership checks, limits, idempotency and a durable receipt.
+- Paginated activity and account-scoped CSV statement exports.
+- A security view for recent sign-ins and active sessions.
+- Restricted account freeze/unfreeze controls and an audit view for the designated administrator.
 
-## Technology
+Opening balances are recorded as synthetic entries against a system ledger account. Transfers stay inside this application. The interface labels the funds and does not offer withdrawals or external payments.
 
-- **Rust / Axum / Tokio** for the API and transaction/domain layer.
-- **TypeScript / React / Vite** for the responsive banking console.
-- **SQLx / MySQL** for persistent application records and InnoDB transactions. The managed project database is MySQL-compatible.
-- **Manus OAuth** for actual identity; there is no simulated Preview login or hardcoded user.
-- **Docker** multi-stage build for the production-style container contract.
+## Stack
 
-See [architecture.md](architecture.md) for the service boundaries and [requirements.md](requirements.md) for product and ledger invariants.
+- Rust, Axum and Tokio for the API and transaction rules.
+- TypeScript, React and Vite for the web client.
+- SQLx and MySQL-compatible InnoDB for persistent records and atomic ledger transactions.
+- Manus OAuth for identity; there is no fake Preview user or password login.
+- A multi-stage Docker build for the container contract.
 
-## Local development
+The design and data boundaries are described in [architecture.md](architecture.md) and [requirements.md](requirements.md). The security assumptions and remaining review work are in [THREAT_MODEL.md](THREAT_MODEL.md).
 
-Requirements: Rust stable, Node.js 22+, pnpm 11, and a MySQL-compatible database. In the managed project environment, `DATABASE_URL` and platform OAuth settings are injected automatically; never commit them or copy them to browser configuration.
+## Run locally
+
+You need Rust 1.97.1, Node.js 22+, pnpm 11 and a MySQL-compatible database. Copy `backend/.env.example` to a local-only file and fill the platform and database values through a protected environment manager. Never put credentials in the browser bundle or commit them.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Vite serves the interface on port 3000 and proxies `/api` to the Rust service on port 3001. Do not run migrations or write tests against the shared managed database. Use the isolated test utility for migration, integration, and end-to-end writes:
+Vite serves the interface on port 3000 and forwards `/api` to the Rust service on port 3001. The server applies versioned migrations when it starts. The managed Preview database is shared with the site's other runtime uses; do not use it for migration experiments, test transfers or disposable records.
 
-```sh
-manus-webdev-test run --empty-db --setup "cargo run --manifest-path backend/Cargo.toml -- migrate" -- cargo test --manifest-path backend/Cargo.toml
-```
+## Administrator access
 
-Available checks:
+First-login administrator bootstrap is disabled. An administrator is assigned only when the identity returned by Manus OAuth matches the server-side `AEGISBANK_ADMIN_EMAIL` setting. If the setting is absent, every account has the customer role. The setting belongs in the development environment's protected settings and is not committed to this repository. A migration resets roles created by the earlier first-user bootstrap; the designated account receives administrator access on its next successful sign-in.
+
+## Checks
 
 ```sh
 pnpm check
 pnpm test
 pnpm build
+cargo build --manifest-path backend/Cargo.toml --release --locked
 ```
 
-## Security posture and limitations
+Run database migrations and HTTP tests with `manus-webdev-test` against an isolated database, never against the shared managed database. OAuth callback setup still depends on the platform's actual redirect configuration. A full live OAuth round trip and an independent security assessment have not been verified here.
 
-AegisBank uses actual OAuth identity and server-side authorization. Its engineering controls include ledger balance invariants, transaction-scoped account locking, idempotency, audit events, explicit portfolio-fund disclosures, and isolated database tests. These are application safeguards, not evidence of regulatory certification or an independent security audit.
+## Scope
 
-This repository does not provide real deposits, withdrawals, ACH/SWIFT, payment cards, KYC/AML decisions, or a connection to a financial institution. Do not enter real banking credentials or treat synthetic balances as money. Operating a real financial product requires the appropriate licensed partners, jurisdiction-specific legal/compliance work, production operations, and independent security review.
+This repository contains a sandbox application, not a licensed bank or a production financial service. It does not provide real deposits, withdrawals, ACH/SWIFT, payment cards, KYC/AML decisions or real-money movement. Do not enter real banking credentials or treat a displayed balance as money. A live financial product would need licensed partners, legal and compliance review, operational controls and independent security testing.

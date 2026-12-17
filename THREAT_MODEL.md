@@ -36,7 +36,7 @@ AegisBank is a web application on the managed Webdev platform. Browser sessions 
 
 ## Automated verification coverage
 
-- Rust unit tests cover project-bound JWT validation, allowlist role selection, the gateway CSRF HMAC, same-origin validation, OAuth-state encoding/decoding, and ledger amount/balance/limit rules.
+- Rust unit tests cover project-bound JWT validation, allowlist role selection, the gateway CSRF HMAC, same-origin validation, OAuth-state encoding/decoding, and ledger amount/balance/limit rules. CI also exercises the complete application OAuth callback against a local mock provider, then verifies session authorization, one-time state, nonce binding, CSRF logout, and session revocation.
 - CI runs the schema migrations twice against a fresh, disposable MySQL 8.4 database and checks required tables, InnoDB ledger tables, the unique transfer-idempotency index, and disabled first-login administrator bootstrap.
 - An isolated HTTP test is available for concurrent overspend attempts, idempotent replay, changed-payload rejection, and final ledger balances. It requires `manus-webdev-test` and is not run against the shared Preview database.
 - These tests improve regression coverage; they do not establish that the external Manus OAuth provider configuration is correct or that the application is production-secure.

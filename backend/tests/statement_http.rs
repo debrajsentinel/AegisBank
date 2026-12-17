@@ -70,12 +70,25 @@ async fn seed_posted_transfer(
 #[tokio::test]
 #[ignore = "run only inside manus-webdev-test with an empty database and isolated API server"]
 async fn statement_http_is_paginated_and_owner_scoped() {
-    assert_eq!(
-        std::env::var("MANUS_WEBDEV_TEST_ACTIVE").as_deref(),
-        Ok("1"),
-        "HTTP fixtures must run inside manus-webdev-test",
-    );
     let database_url = std::env::var("DATABASE_URL").expect("isolated DATABASE_URL");
+    if std::env::var("AEGISBANK_CI_TEST_ACTIVE").as_deref() == Ok("1") {
+        let parsed = url::Url::parse(&database_url).expect("valid isolated CI database URL");
+        assert!(
+            matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "::1")),
+            "CI HTTP tests may only use a loopback MySQL host"
+        );
+        assert_eq!(
+            parsed.path().trim_start_matches('/'),
+            "aegisbank_ci",
+            "CI HTTP tests require the dedicated aegisbank_ci database"
+        );
+    } else {
+        assert_eq!(
+            std::env::var("MANUS_WEBDEV_TEST_ACTIVE").as_deref(),
+            Ok("1"),
+            "HTTP fixtures must run inside manus-webdev-test",
+        );
+    }
     let project_id = std::env::var("MANUS_PROJECT_ID").expect("project id");
     let jwt_secret = std::env::var("MANUS_JWT_SECRET").expect("isolated JWT secret");
     let base_url = std::env::var("MANUS_WEBDEV_TEST_BASE_URL").expect("isolated server URL");

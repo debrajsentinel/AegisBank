@@ -34,6 +34,13 @@ AegisBank is a web application on the managed Webdev platform. Browser sessions 
 | XSS / unsafe rendering | Memo field injects markup into activity list | React text escaping, length/character limits, security headers, tests for untrusted memo rendering |
 | Ledger imbalance | Partial write or incorrect debit/credit direction | InnoDB transaction, pre-commit balance invariant, unit and isolated database tests |
 
+## Automated verification coverage
+
+- Rust unit tests cover project-bound JWT validation, allowlist role selection, the gateway CSRF HMAC, same-origin validation, OAuth-state encoding/decoding, and ledger amount/balance/limit rules. CI also exercises the complete application OAuth callback against a local mock provider, then verifies session authorization, one-time state, nonce binding, CSRF logout, and session revocation.
+- CI runs the schema migrations twice against a fresh, disposable MySQL 8.4 database and checks required tables, InnoDB ledger tables, the unique transfer-idempotency index, and disabled first-login administrator bootstrap.
+- CI executes isolated HTTP tests for statement ownership/pagination, legacy administrator revocation, concurrent overspend attempts, idempotent replay, changed-payload rejection, and final ledger balances against a disposable loopback-only MySQL database and temporary API server. The same tests can be run with `manus-webdev-test`; neither path uses the shared Preview database.
+- These tests improve regression coverage; they do not establish that the external Manus OAuth provider configuration is correct or that the application is production-secure.
+
 ## Trust assumptions and residual risks
 
 - Manus OAuth, Webdev ingress, managed database isolation, and platform secrets are trusted dependencies; their operational security is outside this repository.

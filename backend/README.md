@@ -36,7 +36,9 @@ cargo check --manifest-path Cargo.toml
 cargo test --manifest-path Cargo.toml
 ```
 
-The migration and HTTP statement tests are intentionally ignored by plain `cargo test`. Run them through an empty isolated database and a temporary API server from the project root:
+The migration smoke test runs in CI against a dedicated local MySQL 8.4 service. To run it locally, create a disposable database named `aegisbank_ci` on loopback and set `AEGISBANK_TEST_DATABASE_URL`; the test refuses remote hosts and other database names.
+
+The legacy-admin migration fixture and HTTP tests are intentionally ignored by plain `cargo test`. Run each HTTP test through an empty isolated database and a temporary API server from the project root:
 
 ```sh
 manus-webdev-test run --empty-db --env AEGISBANK_ADMIN_EMAIL=allowlisted@example.test \
@@ -46,4 +48,17 @@ manus-webdev-test run --empty-db --env AEGISBANK_ADMIN_EMAIL=allowlisted@example
   cargo +1.97.1 test --locked --manifest-path backend/Cargo.toml --test statement_http -- --ignored
 ```
 
-The setup fixture and HTTP test both refuse to run outside `manus-webdev-test`. The flow verifies bootstrap-role revocation, statement pagination, cross-owner denial, stale-session role reconciliation, and malformed cursor handling. Never use the shared Preview database as a disposable test database. The OAuth callback still depends on the platform's actual redirect configuration; a complete live identity-provider round trip and independent security review are not claimed as verified.
+The setup fixture and HTTP test both refuse to run outside `manus-webdev-test`. The flow verifies bootstrap-role revocation, statement pagination, cross-owner denial, stale-session role reconciliation, and malformed cursor handling. Never use the shared Preview database as a disposable test database. CI additionally runs `node backend/tests/oauth_flow.mjs` against a disposable local backend and a mock OAuth identity service. It verifies the callback exchange contract, identity creation, session cookie, nonce binding, one-time state, CSRF logout, and revocation. This does not verify the external platform's live OAuth portal, registered redirect URI, or production secrets. An independent security review is not claimed as verified.
+
+
+The transfer race/idempotency test uses the same isolated harness pattern. CI also runs both HTTP test suites against a disposable local MySQL database with a loopback-only safety guard. For a manual harness run, execute the transfer test in a separate fresh session (do not reuse a database containing the previous test's fixtures):
+
+```sh
+manus-webdev-test run --empty-db \
+  --setup "cargo +1.97.1 test --locked --manifest-path backend/Cargo.toml --test designated_admin_migration -- --ignored" \
+  --server "APP_ENV=preview PORT={{PORT}} cargo +1.97.1 run --manifest-path backend/Cargo.toml" \
+  --health "/_app/health" -- \
+  cargo +1.97.1 test --locked --manifest-path backend/Cargo.toml --test transfer_concurrency -- --ignored
+```
+
+This test submits two concurrent transfers that each exceed the remaining source balance when combined, then checks that only one journal posts, a same-payload retry returns the original receipt, a changed-payload retry is rejected, and the final debit/credit balances remain correct. It is a regression test for the sandbox ledger only, not a real-money payment test.

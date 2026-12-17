@@ -11,6 +11,22 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: aegisbank_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      AEGISBANK_TEST_DATABASE_URL: mysql://root:root@127.0.0.1:3306/aegisbank_ci
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -31,5 +47,39 @@ jobs:
         run: cargo fmt --manifest-path backend/Cargo.toml -- --check && cargo check --manifest-path backend/Cargo.toml
       - name: Automated tests
         run: pnpm test
+      - name: Isolated database and HTTP integration tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="mysql://root:root@127.0.0.1:3306/aegisbank_ci"
+          export AEGISBANK_CI_TEST_ACTIVE=1
+          export MANUS_PROJECT_ID="aegisbank-ci-project"
+          export MANUS_JWT_SECRET="ci-only-not-a-production-secret"
+          export MANUS_OAUTH_PORTAL_URL="http://127.0.0.1:4010"
+          export MANUS_OAUTH_API_URL="http://127.0.0.1:4010"
+          export MANUS_WEBDEV_TEST_BASE_URL="http://127.0.0.1:3001"
+          export APP_ENV=preview
+          export PORT=3001
+          cargo test --manifest-path backend/Cargo.toml --test designated_admin_migration -- --ignored
+          cargo run --manifest-path backend/Cargo.toml > /tmp/aegisbank-api.log 2>&1 &
+          api_pid=$!
+          cleanup() {
+            kill "$api_pid" 2>/dev/null || true
+            wait "$api_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:3001/_app/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:3001/_app/health >/dev/null || {
+            cat /tmp/aegisbank-api.log
+            exit 1
+          }
+          node backend/tests/oauth_flow.mjs
+          cargo test --manifest-path backend/Cargo.toml --test statement_http -- --ignored
+          cargo test --manifest-path backend/Cargo.toml --test transfer_concurrency -- --ignored
       - name: Production frontend build
         run: pnpm build

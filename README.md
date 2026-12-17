@@ -47,8 +47,15 @@ pnpm build
 cargo build --manifest-path backend/Cargo.toml --release --locked
 ```
 
-Run database migrations and HTTP tests with `manus-webdev-test` against an isolated database, never against the shared managed database. OAuth callback setup still depends on the platform's actual redirect configuration. A full live OAuth round trip and an independent security assessment have not been verified here.
+CI starts a disposable MySQL 8.4 service and runs a migration smoke test against the dedicated `aegisbank_ci` database. The test refuses non-loopback hosts and any other database name. Locally, set `AEGISBANK_TEST_DATABASE_URL` only when you have created that same dedicated local test database; otherwise the migration smoke test skips safely.
+
+CI also runs an OAuth callback end-to-end smoke test against a local mock identity provider, including session creation, nonce mismatch, state replay, CSRF logout, and revocation. This verifies the application's callback contract but does not replace a live round trip against the managed platform identity provider. The isolated HTTP statement and transfer tests remain ignored by ordinary `pnpm test`; CI runs them against its disposable loopback-only `aegisbank_ci` database and temporary API server. Manual runs can use `manus-webdev-test` as documented in [backend/README.md](backend/README.md). OAuth callback setup still depends on the platform's actual redirect configuration. A full live OAuth round trip and an independent security assessment have not been verified here.
 
 ## Scope
 
 This repository contains a sandbox application, not a licensed bank or a production financial service. It does not provide real deposits, withdrawals, ACH/SWIFT, payment cards, KYC/AML decisions or real-money movement. Do not enter real banking credentials or treat a displayed balance as money. A live financial product would need licensed partners, legal and compliance review, operational controls and independent security testing.
+
+
+## Security review
+
+See [SECURITY_REVIEW.md](SECURITY_REVIEW.md) for the internal review scope, positive controls, and pre-production blockers. It is not an independent audit.

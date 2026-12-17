@@ -90,11 +90,11 @@ async fn create_session(
     let now = Utc::now();
     sqlx::query("INSERT INTO user_sessions (jti,user_id,expires_at) VALUES (?,?,?)")
         .bind(&jti)
-    .bind(owner_id)
-    .bind((now + Duration::hours(1)).naive_utc())
-    .execute(pool)
-    .await
-    .expect("insert isolated session");
+        .bind(owner_id)
+        .bind((now + Duration::hours(1)).naive_utc())
+        .execute(pool)
+        .await
+        .expect("insert isolated session");
 
     let token = encode(
         &Header::new(Algorithm::HS256),
@@ -273,9 +273,9 @@ async fn concurrent_transfers_cannot_overspend_and_idempotent_retries_do_not_dup
     let recipient_id: String =
         sqlx::query_scalar("SELECT id FROM ledger_accounts WHERE account_number=?")
             .bind(&recipient_number)
-    .fetch_one(&pool)
-    .await
-    .expect("find recipient account");
+            .fetch_one(&pool)
+            .await
+            .expect("find recipient account");
     assert_eq!(account_balance(&pool, &recipient_id).await, 7000);
 
     pool.close().await;

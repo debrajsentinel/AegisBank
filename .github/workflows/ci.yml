@@ -47,5 +47,34 @@ jobs:
         run: cargo fmt --manifest-path backend/Cargo.toml -- --check && cargo check --manifest-path backend/Cargo.toml
       - name: Automated tests
         run: pnpm test
+      - name: OAuth callback end-to-end smoke test (local mock provider)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="mysql://root:root@127.0.0.1:3306/aegisbank_ci"
+          export MANUS_PROJECT_ID="aegisbank-ci-project"
+          export MANUS_JWT_SECRET="ci-only-not-a-production-secret"
+          export MANUS_OAUTH_PORTAL_URL="http://127.0.0.1:4010"
+          export MANUS_OAUTH_API_URL="http://127.0.0.1:4010"
+          export APP_ENV=preview
+          export PORT=3001
+          cargo run --manifest-path backend/Cargo.toml > /tmp/aegisbank-api.log 2>&1 &
+          api_pid=$!
+          cleanup() {
+            kill "$api_pid" 2>/dev/null || true
+            wait "$api_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:3001/_app/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:3001/_app/health >/dev/null || {
+            cat /tmp/aegisbank-api.log
+            exit 1
+          }
+          node backend/tests/oauth_flow.mjs
       - name: Production frontend build
         run: pnpm build
